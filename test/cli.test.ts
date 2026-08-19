@@ -7,6 +7,7 @@ import { main, normalizeArgv } from "../src/cli.js";
 import { authCommand } from "../src/commands.js";
 import { PROVIDERS } from "../src/providers/index.js";
 import { redactedResponse } from "../src/render.js";
+import { PROVIDER_IDS } from "../src/types.js";
 import type {
   ProviderAdapter,
   ProviderQuota,
@@ -58,27 +59,21 @@ describe("CLI flag parsing", () => {
       else process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = original;
     });
 
+    // Derived from PROVIDER_IDS so adding a provider does not silently
+    // invalidate these expectations.
+    const without = (...excluded: string[]) =>
+      PROVIDER_IDS.filter((provider) => !excluded.includes(provider));
+
     it("drops excluded providers from the default scope", () => {
       process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "cursor";
 
-      expect(parseFlags([]).providers).toEqual([
-        "claude",
-        "codex",
-        "copilot",
-        "grok",
-        "kimi",
-      ]);
+      expect(parseFlags([]).providers).toEqual(without("cursor"));
     });
 
     it("tolerates spacing, repeats, and empty entries", () => {
       process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = " cursor , ,copilot,cursor ";
 
-      expect(parseFlags([]).providers).toEqual([
-        "claude",
-        "codex",
-        "grok",
-        "kimi",
-      ]);
+      expect(parseFlags([]).providers).toEqual(without("cursor", "copilot"));
     });
 
     it("still inspects an excluded provider when asked for explicitly", () => {
@@ -102,18 +97,17 @@ describe("CLI flag parsing", () => {
     });
 
     it("rejects excluding every provider", () => {
-      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS =
-        "claude,codex,cursor,copilot,grok,kimi";
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = PROVIDER_IDS.join(",");
 
       expect(() => parseFlags([])).toThrow("excludes every supported provider");
     });
 
     it("is inert when unset or empty", () => {
       delete process.env.QUOTA_AXI_EXCLUDE_PROVIDERS;
-      expect(parseFlags([]).providers).toHaveLength(6);
+      expect(parseFlags([]).providers).toEqual([...PROVIDER_IDS]);
 
       process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "";
-      expect(parseFlags([]).providers).toHaveLength(6);
+      expect(parseFlags([]).providers).toEqual([...PROVIDER_IDS]);
     });
   });
 
