@@ -182,6 +182,10 @@ function normalizeQuotaSnapshots(
   for (const [id, value] of Object.entries(snapshots)) {
     const item = objectValue(value);
     if (!item) continue;
+    // An unlimited snapshot reports entitlement, not a measurable quota window:
+    // Copilot sends percent_remaining 100 against entitlement 0. Reporting that
+    // as a full window would invent a percentage the endpoint never measured.
+    if (item.unlimited === true) continue;
     const remaining = numberValue(item.percent_remaining);
     if (remaining === undefined) continue;
     const percentUsed = clampPercent(100 - remaining);
@@ -349,6 +353,9 @@ function rateLimitSignal(response: Response): {
 function parseEpochSecondsOrMillis(value: unknown): string | undefined {
   const number = numberValue(value);
   if (number !== undefined) {
+    // Copilot sends 0 as "no reset for this snapshot"; taking it literally
+    // would report the Unix epoch as a real reset timestamp.
+    if (number <= 0) return undefined;
     return new Date(
       number > 10_000_000_000 ? number : number * 1000,
     ).toISOString();
