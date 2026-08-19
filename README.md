@@ -564,6 +564,8 @@ Auth source entries can include `credentialPresent` when a non-secret probe conf
 
 - It calls GitHub's first-party Copilot user endpoint.
 - It only sends tokens associated with public GitHub hosts to that public endpoint; host-specific GitHub Enterprise tokens are treated as unavailable there.
+- A snapshot marked `unlimited` reports entitlement rather than a measurable window — GitHub sends `percent_remaining: 100` against `entitlement: 0` — so it is skipped instead of being reported as a full quota window. On an individual plan that leaves `premium_interactions` as the only measured window.
+- `quota_reset_at: 0` is GitHub's "no reset on this snapshot" sentinel, not the Unix epoch. It is treated as absent so the account-level reset date is used instead of reporting a 1970 timestamp as a real reset.
 
 **Grok**
 
