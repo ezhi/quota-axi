@@ -645,6 +645,112 @@ export function normalizeGrokConsumerPayload(
   };
 }
 
+/**
+ * Grok's JSON billing surface carries the same credits concepts as the
+ * protobuf credits RPC. It exists as a separate parser because a token-lending
+ * proxy can only issue header-and-URL requests, so the protobuf POST body of
+ * `GetGrokCreditsConfig` is not expressible through one. Window ids are derived
+ * to match the protobuf path exactly: a provider's window identity must not
+ * change with the source that observed it.
+ */
+export function normalizeGrokBillingJson(
+  raw: unknown,
+  credentials?: Pick<GrokCredentials, "email" | "teamId">,
+): NormalizedGrokQuota {
+  const config = objectValue(objectValue(raw)?.config);
+  if (!config) throw new ProtocolError();
+
+  const period = objectValue(config.currentPeriod);
+  const periodTypeRaw = stringValue(period?.type);
+  const periodStart = stringValue(period?.start);
+  const resetsAt = stringValue(period?.end);
+  const validCurrentPeriod =
+    (periodTypeRaw === "USAGE_PERIOD_TYPE_WEEKLY" ||
+      periodTypeRaw === "USAGE_PERIOD_TYPE_MONTHLY") &&
+    periodStart !== undefined &&
+    resetsAt !== undefined;
+
+  const windows: QuotaWindow[] = [];
+  const shared = finiteNumber(config.creditUsagePercent);
+  if (shared !== undefined || validCurrentPeriod) {
+    const percentUsed = clampExactPercent(shared ?? 0);
+    windows.push({
+      id: "credits",
+      label: "credits",
+      kind: "credits",
+      percentUsed,
+      percentRemaining: 100 - percentUsed,
+      ...(periodStart ? { startsAt: periodStart } : {}),
+      ...(resetsAt ? { resetsAt } : {}),
+    });
+  }
+
+  const productUsage = config.productUsage;
+  if (productUsage !== undefined && !Array.isArray(productUsage)) {
+    throw new ProtocolError();
+  }
+  for (const entry of Array.isArray(productUsage) ? productUsage : []) {
+    const product = objectValue(entry);
+    const name = stringValue(product?.product);
+    if (!name) continue;
+    const explicit = finiteNumber(product?.usagePercent);
+    if (explicit === undefined && !validCurrentPeriod) continue;
+    const id = grokProductId(name);
+    const percentUsed = clampExactPercent(explicit ?? 0);
+    windows.push({
+      id: `product:${id}`,
+      label: grokProductLabel(id, name),
+      kind: "credits",
+      percentUsed,
+      percentRemaining: 100 - percentUsed,
+      ...(periodStart ? { startsAt: periodStart } : {}),
+      ...(resetsAt ? { resetsAt } : {}),
+    });
+  }
+
+  if (windows.length === 0) throw new ProtocolError();
+
+  const prepaidBalance = finiteNumber(objectValue(config.prepaidBalance)?.val);
+  const account =
+    credentials?.email === undefined && credentials?.teamId === undefined
+      ? undefined
+      : { email: credentials.email, organization: credentials.teamId };
+
+  return {
+    ...(account ? { account } : {}),
+    windows,
+    credits:
+      prepaidBalance === undefined
+        ? undefined
+        : { remaining: prepaidBalance, unit: "credits" },
+    refreshedAt: nowIso(),
+  };
+}
+
+/**
+ * `GrokBuild` -> `grok_build`, matching the protobuf enum slugs. An unrecognized
+ * product keeps its derived slug rather than being dropped, so a new product
+ * surfaces as data instead of silently vanishing.
+ */
+function grokProductId(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toLowerCase();
+}
+
+function grokProductLabel(id: string, name: string): string {
+  const known = Object.values(PRODUCT_NAMES).find((entry) => entry.id === id);
+  return known?.label ?? name;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
 async function fetchGrokConsumerQuota(
   credentials: GrokCredentials,
 ): Promise<NormalizedGrokQuota> {

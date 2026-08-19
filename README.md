@@ -333,6 +333,25 @@ It is generated from `src/skill.ts`; update it with `pnpm run build:skill` and v
 | `-h`, `--help`                                     | Print terse [AXI](https://axi.md) help                             |
 | `-v`, `-V`, `--version`                            | Print version                                                      |
 
+### Excluding providers you do not use
+
+`--provider` scopes a single call. To drop a provider from every call, set
+`QUOTA_AXI_EXCLUDE_PROVIDERS` to a comma-separated list:
+
+```sh
+export QUOTA_AXI_EXCLUDE_PROVIDERS=cursor,copilot
+```
+
+The default report then covers everything except those, so a provider you never
+signed into stops appearing as a permanent `auth_required` row.
+
+- It removes noise, it does not make a provider unreachable: `--provider cursor`
+  still inspects an excluded provider, because an explicit request always wins
+  over an ambient default.
+- It applies to `quota`, `auth`, and `models` alike.
+- An unsupported name, or a list that excludes every supported provider, is a
+  validation error rather than a silently empty report.
+
 ### Human terminal report (`--tui`)
 
 `quota-axi --tui` renders the same redacted report as a live human terminal view instead of TOON: a two-up provider card grid with thin headroom bars and a `┃` linear-pace marker whenever pace is known. It is presentation only and is not part of the machine-readable contract.
@@ -531,6 +550,47 @@ Auth source entries can include `credentialPresent` when a non-secret probe conf
 | Grok           | Grok CLI session auth from `$GROK_AUTH_JSON`, inline `$GROK_AUTH`, `$GROK_AUTH_PATH`, or `$GROK_HOME/auth.json` / `~/.grok/auth.json`, plus Pi's independent `$PI_CODING_AGENT_DIR/auth.json` `xai` entry (default `~/.pi/agent/auth.json`) for OAuth or literal API-key model auth                                                                                         |
 | Kimi           | Pi's `$PI_CODING_AGENT_DIR/auth.json` (default `~/.pi/agent/auth.json`) for a literal `kimi-coding` API key or unexpired OAuth access token first, then a fresh official Kimi Code CLI access token from `$KIMI_CODE_HOME/credentials/kimi-code.json` (default `$HOME/.kimi-code/credentials/kimi-code.json`)                                                               |
 
+### CLIProxyAPI fallback (optional, off by default)
+
+A local credential store can go stale while the account behind it is perfectly
+healthy: Pi and the vendor CLIs refresh their tokens only when they themselves
+run, so a provider can report `auth_required` with no windows even though
+nothing is wrong with the subscription.
+
+When [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) is running
+locally it already maintains live tokens for its own routing. quota-axi can
+borrow one, read-only, for a single upstream quota request:
+`POST /v0/management/api-call` substitutes `$TOKEN$` in the request headers with
+that credential's current token. This reads a **different, independently
+maintained credential** — it is not a refreshed copy of the stale local one, and
+quota-axi still never refreshes, rotates, or writes any credential itself.
+
+| Variable                 | Default                 | Meaning                                              |
+| ------------------------ | ----------------------- | ---------------------------------------------------- |
+| `QUOTA_AXI_CLIPROXY_KEY` | _(unset — source off)_  | CLIProxyAPI `remote-management.secret-key` plaintext |
+| `QUOTA_AXI_CLIPROXY_URL` | `http://127.0.0.1:8317` | Management API base URL                              |
+
+Keep the key in a gitignored local file; it is the only secret involved, and no
+provider credential ever reaches quota-axi through this path.
+
+- Entirely opt-in. With `QUOTA_AXI_CLIPROXY_KEY` unset the source is inert and
+  behavior is unchanged.
+- Tried **after** a provider's own credential sources and **ahead of** the cache,
+  so a live borrowed reading replaces a stored snapshot but never overrides a
+  provider that already answered `fresh`.
+- Covers the providers CLIProxyAPI serves: Claude, Codex, Kimi, and Grok (`xai`).
+  Reports carry `source: "cliproxy"`, and `--full` attempts keep the provider's
+  own failed sources visible alongside the borrowed one.
+- Bodies are parsed by the same normalizers the direct adapters use, so this adds
+  no second parsing contract. An unreachable, unauthorized, or credential-less
+  proxy yields no report rather than converting a provider's own verdict into an
+  error; schema drift on a successful response still fails loudly.
+- Grok is the one exception to shared parsing: a token-lending proxy can only
+  issue header-and-URL requests, so it reads Grok's JSON billing surface instead
+  of the protobuf credits RPC. Window ids are derived to match the protobuf path
+  exactly, so a window's identity does not change with the source that observed
+  it.
+
 ### Provider notes
 
 **Claude**
@@ -564,6 +624,8 @@ Auth source entries can include `credentialPresent` when a non-secret probe conf
 
 - It calls GitHub's first-party Copilot user endpoint.
 - It only sends tokens associated with public GitHub hosts to that public endpoint; host-specific GitHub Enterprise tokens are treated as unavailable there.
+- A snapshot marked `unlimited` reports entitlement rather than a measurable window — GitHub sends `percent_remaining: 100` against `entitlement: 0` — so it is skipped instead of being reported as a full quota window. On an individual plan that leaves `premium_interactions` as the only measured window.
+- `quota_reset_at: 0` is GitHub's "no reset on this snapshot" sentinel, not the Unix epoch. It is treated as absent so the account-level reset date is used instead of reporting a 1970 timestamp as a real reset.
 
 **Grok**
 
@@ -592,6 +654,7 @@ Auth source entries can include `credentialPresent` when a non-secret probe conf
 - It sends credential values only to the first-party provider request they authenticate.
 - It never prints, logs, or caches credential values.
 - It never launches the Claude, Cursor, Grok, Pi, or Kimi CLIs, so it cannot spend quota or mutate provider credentials while measuring them.
+- The optional CLIProxyAPI fallback holds only that proxy's management key, sends it only to the configured loopback management API, and never receives, stores, or refreshes a provider credential.
 
 ### Cache
 

@@ -20,6 +20,8 @@ export type ProviderSource =
   | "cli-rpc"
   | "api"
   | "web"
+  /** Live token borrowed read-only from a locally running CLIProxyAPI. */
+  | "cliproxy"
   | "cache"
   | "unavailable";
 

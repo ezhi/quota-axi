@@ -16,6 +16,7 @@ import { statusFromError } from "../../src/providers/common.js";
 import {
   createGrokAdapter,
   fetchQuota,
+  normalizeGrokBillingJson,
   normalizeGrokConsumerPayload,
 } from "../../src/providers/grok.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../../src/types.js";
@@ -405,6 +406,78 @@ describe("Grok consumer quota parsing", () => {
     expect(() => normalizeGrokConsumerPayload(payload)).toThrow(
       "Grok quota response invalid",
     );
+  });
+});
+
+describe("Grok billing JSON parsing", () => {
+  // Shape recorded from the live billing surface, identifiers redacted.
+  const BILLING = {
+    config: {
+      currentPeriod: {
+        type: "USAGE_PERIOD_TYPE_WEEKLY",
+        start: "2026-08-14T20:32:33.759678+00:00",
+        end: "2026-08-21T20:32:33.759678+00:00",
+      },
+      creditUsagePercent: 7,
+      productUsage: [{ product: "GrokBuild", usagePercent: 7 }],
+      prepaidBalance: { val: 0 },
+    },
+  };
+
+  it("derives the same window identities as the protobuf surface", () => {
+    const result = normalizeGrokBillingJson(BILLING);
+
+    expect(result.windows).toMatchObject([
+      {
+        id: "credits",
+        label: "credits",
+        kind: "credits",
+        percentUsed: 7,
+        percentRemaining: 93,
+        startsAt: "2026-08-14T20:32:33.759678+00:00",
+        resetsAt: "2026-08-21T20:32:33.759678+00:00",
+      },
+      {
+        id: "product:grok_build",
+        label: "Grok Build",
+        kind: "credits",
+        percentUsed: 7,
+        percentRemaining: 93,
+      },
+    ]);
+    expect(result.credits).toEqual({ remaining: 0, unit: "credits" });
+  });
+
+  it("keeps an unrecognized product as data instead of dropping it", () => {
+    const result = normalizeGrokBillingJson({
+      config: {
+        ...BILLING.config,
+        productUsage: [{ product: "NewSurface", usagePercent: 4 }],
+      },
+    });
+
+    expect(result.windows[1]).toMatchObject({
+      id: "product:new_surface",
+      label: "NewSurface",
+      percentUsed: 4,
+    });
+  });
+
+  it("rejects a payload without a config", () => {
+    expect(() => normalizeGrokBillingJson({})).toThrow(
+      "Grok quota response invalid",
+    );
+    expect(() =>
+      normalizeGrokBillingJson({ config: { productUsage: [] } }),
+    ).toThrow("Grok quota response invalid");
+  });
+
+  it("rejects a productUsage that is not a list", () => {
+    expect(() =>
+      normalizeGrokBillingJson({
+        config: { ...BILLING.config, productUsage: "all" },
+      }),
+    ).toThrow("Grok quota response invalid");
   });
 });
 

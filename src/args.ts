@@ -1,6 +1,11 @@
 import { AxiError } from "axi-sdk-js";
 import { MODEL_CATALOG_PROVIDER_IDS } from "./models.js";
-import { parseProviders } from "./providers/index.js";
+import {
+  applyProviderExclusions,
+  parseExcludedProviders,
+  parseProviders,
+} from "./providers/index.js";
+import { PROVIDER_IDS } from "./types.js";
 import type { IntelligenceBucket, ModelSortKey, ProviderId } from "./types.js";
 
 export type QuotaFlags = {
@@ -176,8 +181,8 @@ function parseCommonFlags(
 
   return {
     providers:
-      providerValue === undefined && defaultProviders
-        ? [...defaultProviders]
+      providerValue === undefined
+        ? defaultProviderScope(defaultProviders ?? PROVIDER_IDS)
         : parseProviderScope(providerValue),
     json,
     full,
@@ -231,6 +236,34 @@ function parseSortValue(value: string | undefined): ModelSortKey {
     "VALIDATION_ERROR",
     ["Supported sort keys: runway"],
   );
+}
+
+/**
+ * The implicit scope of a call that named no provider: everything supported,
+ * minus anything the user permanently excluded.
+ */
+function defaultProviderScope(base: readonly ProviderId[]): ProviderId[] {
+  let excluded: ProviderId[];
+  try {
+    excluded = parseExcludedProviders(process.env.QUOTA_AXI_EXCLUDE_PROVIDERS);
+  } catch (error) {
+    throw new AxiError(
+      error instanceof Error ? error.message : "unsupported provider",
+      "VALIDATION_ERROR",
+      [
+        "QUOTA_AXI_EXCLUDE_PROVIDERS accepts a comma-separated list of supported providers",
+      ],
+    );
+  }
+  const scope = applyProviderExclusions(base, excluded);
+  if (scope.length === 0) {
+    throw new AxiError(
+      "QUOTA_AXI_EXCLUDE_PROVIDERS excludes every supported provider",
+      "VALIDATION_ERROR",
+      ["Leave at least one provider unexcluded, or pass --provider explicitly"],
+    );
+  }
+  return scope;
 }
 
 function parseProviderScope(value: string | undefined): ProviderId[] {

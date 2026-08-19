@@ -3,6 +3,7 @@ import { annotateQuotaAdvice } from "./advice.js";
 import { parseFlags, parseModelsFlags, type QuotaFlags } from "./args.js";
 import { writeCachedProviders } from "./cache.js";
 import { withQuotaSemantics } from "./interpretation.js";
+import { CLIPROXY_SOURCE, fetchViaCliProxy } from "./providers/cliproxy.js";
 import { createModelsResponse, MODEL_CATALOG_PROVIDER_IDS } from "./models.js";
 import { nowIso } from "./lib/time.js";
 import { PROVIDERS } from "./providers/index.js";
@@ -186,13 +187,42 @@ export async function fetchQuota(
   const generatedAt = nowIso();
   const results = (
     await Promise.all(
-      providers.map((provider) => PROVIDERS[provider].fetchQuota(options)),
+      providers.map((provider) => fetchOneProvider(provider, options)),
     )
   ).map((provider) => withQuotaSemantics(provider, generatedAt));
   return annotateQuotaAdvice({
     generatedAt,
     providers: results,
   });
+}
+
+/**
+ * Run the provider's own sources, then fall back to CLIProxyAPI when they did
+ * not produce a live answer.
+ *
+ * The adapters resolve their cache internally, so this runs after them and
+ * replaces a cached or failed result — which orders the borrowed token ahead of
+ * the cache without threading a new source through each adapter's own fallback
+ * chain. A live reading always beats a stored snapshot; a `fresh` provider is
+ * never second-guessed, and the provider's own result stands whenever the proxy
+ * cannot answer.
+ */
+async function fetchOneProvider(
+  provider: ProviderId,
+  options: ProviderOptions,
+): Promise<ProviderQuota> {
+  const own = await PROVIDERS[provider].fetchQuota(options);
+  if (own.state.status === "fresh") return own;
+  const borrowed = await fetchViaCliProxy(provider);
+  if (!borrowed) return own;
+  return {
+    ...borrowed,
+    state: {
+      ...borrowed.state,
+      sourcesTried: [...new Set([...own.state.sourcesTried, CLIPROXY_SOURCE])],
+    },
+    attempts: [...(own.attempts ?? []), ...(borrowed.attempts ?? [])],
+  };
 }
 
 async function inspectAuth(

@@ -139,6 +139,67 @@ describe("GitHub Copilot quota parsing", () => {
     ).toBeUndefined();
   });
 
+  it("treats a zero quota_reset_at sentinel as absent rather than the epoch", () => {
+    const result = normalizeCopilotUser({
+      login: "fixture-user",
+      copilot_plan: "individual",
+      quota_reset_date_utc: "2026-09-01T00:00:00.000Z",
+      quota_snapshots: {
+        premium_interactions: {
+          percent_remaining: 100,
+          unlimited: false,
+          entitlement: 300,
+          remaining: 300,
+          quota_reset_at: 0,
+        },
+      },
+    });
+
+    expect(result?.windows).toMatchObject([
+      {
+        id: "premium_interactions",
+        percentUsed: 0,
+        percentRemaining: 100,
+        resetsAt: "2026-09-01T00:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("skips unlimited entitlement snapshots instead of inventing full windows", () => {
+    const result = normalizeCopilotUser({
+      login: "fixture-user",
+      copilot_plan: "individual",
+      quota_reset_date_utc: "2026-09-01T00:00:00.000Z",
+      quota_snapshots: {
+        chat: {
+          percent_remaining: 100,
+          unlimited: true,
+          entitlement: 0,
+          remaining: 0,
+          quota_reset_at: 0,
+        },
+        completions: {
+          percent_remaining: 100,
+          unlimited: true,
+          entitlement: 0,
+          remaining: 0,
+          quota_reset_at: 0,
+        },
+        premium_interactions: {
+          percent_remaining: 100,
+          unlimited: false,
+          entitlement: 300,
+          remaining: 300,
+          quota_reset_at: 0,
+        },
+      },
+    });
+
+    expect(result?.windows.map((window) => window.id)).toEqual([
+      "premium_interactions",
+    ]);
+  });
+
   it("rejects empty Copilot payloads as unusable quota", () => {
     expect(normalizeCopilotUser({})).toBeUndefined();
   });
