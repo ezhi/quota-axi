@@ -333,6 +333,25 @@ It is generated from `src/skill.ts`; update it with `pnpm run build:skill` and v
 | `-h`, `--help`                                     | Print terse [AXI](https://axi.md) help                             |
 | `-v`, `-V`, `--version`                            | Print version                                                      |
 
+### Excluding providers you do not use
+
+`--provider` scopes a single call. To drop a provider from every call, set
+`QUOTA_AXI_EXCLUDE_PROVIDERS` to a comma-separated list:
+
+```sh
+export QUOTA_AXI_EXCLUDE_PROVIDERS=cursor,copilot
+```
+
+The default report then covers everything except those, so a provider you never
+signed into stops appearing as a permanent `auth_required` row.
+
+- It removes noise, it does not make a provider unreachable: `--provider cursor`
+  still inspects an excluded provider, because an explicit request always wins
+  over an ambient default.
+- It applies to `quota`, `auth`, and `models` alike.
+- An unsupported name, or a list that excludes every supported provider, is a
+  validation error rather than a silently empty report.
+
 ### Human terminal report (`--tui`)
 
 `quota-axi --tui` renders the same redacted report as a live human terminal view instead of TOON: a two-up provider card grid with thin headroom bars and a `┃` linear-pace marker whenever pace is known. It is presentation only and is not part of the machine-readable contract.

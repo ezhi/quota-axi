@@ -49,6 +49,74 @@ describe("CLI flag parsing", () => {
     ]);
   });
 
+  describe("permanent provider exclusions", () => {
+    const original = process.env.QUOTA_AXI_EXCLUDE_PROVIDERS;
+
+    afterEach(() => {
+      if (original === undefined)
+        delete process.env.QUOTA_AXI_EXCLUDE_PROVIDERS;
+      else process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = original;
+    });
+
+    it("drops excluded providers from the default scope", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "cursor";
+
+      expect(parseFlags([]).providers).toEqual([
+        "claude",
+        "codex",
+        "copilot",
+        "grok",
+        "kimi",
+      ]);
+    });
+
+    it("tolerates spacing, repeats, and empty entries", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = " cursor , ,copilot,cursor ";
+
+      expect(parseFlags([]).providers).toEqual([
+        "claude",
+        "codex",
+        "grok",
+        "kimi",
+      ]);
+    });
+
+    it("still inspects an excluded provider when asked for explicitly", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "cursor";
+
+      expect(parseFlags(["--provider", "cursor"]).providers).toEqual([
+        "cursor",
+      ]);
+    });
+
+    it("applies to the models catalog scope too", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "grok";
+
+      expect(parseModelsFlags([]).providers).not.toContain("grok");
+    });
+
+    it("rejects an unsupported provider name", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "gemini";
+
+      expect(() => parseFlags([])).toThrow("unsupported excluded provider");
+    });
+
+    it("rejects excluding every provider", () => {
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS =
+        "claude,codex,cursor,copilot,grok,kimi";
+
+      expect(() => parseFlags([])).toThrow("excludes every supported provider");
+    });
+
+    it("is inert when unset or empty", () => {
+      delete process.env.QUOTA_AXI_EXCLUDE_PROVIDERS;
+      expect(parseFlags([]).providers).toHaveLength(6);
+
+      process.env.QUOTA_AXI_EXCLUDE_PROVIDERS = "";
+      expect(parseFlags([]).providers).toHaveLength(6);
+    });
+  });
+
   it("scopes comma-separated providers", () => {
     expect(parseFlags(["--provider", "claude"]).providers).toEqual(["claude"]);
     expect(
